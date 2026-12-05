@@ -54,6 +54,9 @@ STREAM_AUTH: str = env_bool("STREAM_AUTH", style="original")
 ONVIF_ENABLE: bool = env_bool("ONVIF_ENABLE", style="bool")
 ONVIF_PORT: int = env_bool("ONVIF_PORT", "8080", style="int")
 ONVIF_DISCOVERY: bool = env_bool("ONVIF_DISCOVERY", "true", style="bool")
+# RTSP port advertised by ONVIF GetStreamUri. Set it when MediaMTX's 8554 is
+# published on a different host port (e.g. a second bridge on a Docker bridge network).
+ONVIF_RTSP_PORT: int = env_bool("ONVIF_RTSP_PORT", "8554", style="int")
 
 makedirs(TOKEN_PATH, exist_ok=True)
 makedirs(IMG_PATH, exist_ok=True)

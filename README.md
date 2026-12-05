@@ -125,6 +125,21 @@ If `WB_PASSWORD` or `WB_API` is not set, the bridge generates a random value on 
 4. Enter the credentials from `STREAM_AUTH` (e.g. `wyze` / `<your STREAM_AUTH password>`), or `ONVIF_USERNAME` / `ONVIF_PASSWORD` if you set them
 5. The camera will adopt as the Wyze model (e.g. `Wyze Labs HL_BC`)
 
+### More than one camera
+
+The ONVIF server presents only the **first** enabled camera, so each camera you adopt needs its own bridge instance with its own ONVIF port. A second instance can't share host networking with the first, because the web UI (5000) and MediaMTX RTSP (8554) ports are fixed. Run it on a Docker bridge network and publish its ports on different host ports. Then set `ONVIF_RTSP_PORT` to the published RTSP port, so that `GetStreamUri` hands Protect a reachable URL:
+
+```yaml
+    ports: ["5001:5000", "8556:8554", "8001:8001"]
+    environment:
+      - FILTER_NAMES=Backyard Cam
+      - ONVIF_PORT=8001
+      - ONVIF_RTSP_PORT=8556
+      - ONVIF_DISCOVERY=false        # only one instance can own UDP 3702
+```
+
+Adopt it in Protect as `<bridge-ip>:8001`.
+
 ## Camera notes
 
 **Wyze Bulb Cam (HL_BC):** Only supports SD resolution (~30kbps). Use `QUALITY=sd30`. Using HD quality causes stream timeouts which UniFi Protect incorrectly reports as "Invalid credentials".
