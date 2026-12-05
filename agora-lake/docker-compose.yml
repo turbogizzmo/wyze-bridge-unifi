@@ -1,0 +1,22 @@
+# Agora ("lake") relay for Wyze cameras that only stream over Agora (e.g. Bulb Cam Pro, HL_BCP).
+# Runs next to the wyze-bridge container on the same host and publishes into its MediaMTX,
+# so the bridge's existing ONVIF endpoint serves the stream to UniFi Protect.
+#
+#   docker build -t wyze-agora-lake:local .
+#   cp <bridge>/tokens/auth.pickle data/auth.pickle   # seed Wyze credentials once
+#   docker compose up -d
+services:
+  driveway-cam:
+    image: wyze-agora-lake:local
+    container_name: wyze-agora-driveway-cam
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/lake/run.sh"]
+    environment:
+      CAM_MAC: "HL_BCP_XXXXXXXXXXXX"  # the camera's Wyze "mac" field (bridge /api)
+      CAM_MODEL: "HL_BCP"
+      CAM_URI: "driveway-cam"        # must match the bridge's rtsp path / name_uri
+      LAKE_ARGS: "--resolution 4 --quality 2k"   # ask for 2560x1440 (the camera defaults to 360p)
+      BITRATE: "3000k"               # H.264 bitrate sent to Protect
+    volumes:
+      - ./data:/data                 # auth.pickle (refreshed in place) + Agora SDK logs
