@@ -10,6 +10,8 @@ set -u
 MTX="${MTX:-rtsp://127.0.0.1:8554}"
 AUTH="${AUTH:-/data/auth.pickle}"
 BITRATE="${BITRATE:-1000k}"
+# Fixed output size: the camera switches between 360p, 1080p and 2K on its own.
+OUT_SIZE="${OUT_SIZE:-1920:1080}"
 
 while true; do
   echo "[lake] $CAM_URI: starting Agora session -> $MTX/$CAM_URI" >&2
@@ -18,7 +20,9 @@ while true; do
     | ffmpeg -hide_banner -loglevel warning -nostats \
         -fflags +genpts+nobuffer -use_wallclock_as_timestamps 1 -f hevc -i pipe:0 \
         -fps_mode passthrough \
-        -an -c:v libx264 -preset veryfast -tune zerolatency -profile:v main -pix_fmt yuv420p \
+        -vf "scale=$OUT_SIZE:flags=bicubic,format=yuv420p" \
+        -an -c:v libx264 -preset veryfast -tune zerolatency -profile:v main \
+        -x264-params sliced-threads=0 \
         -b:v "$BITRATE" -maxrate "$BITRATE" -bufsize 2M -g 40 -keyint_min 40 \
         -f rtsp -rtsp_transport tcp "$MTX/$CAM_URI"
   echo "[lake] $CAM_URI: stream ended; restarting in 2s" >&2
