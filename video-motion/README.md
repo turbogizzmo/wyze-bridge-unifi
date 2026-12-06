@@ -51,4 +51,5 @@ with its stream's `RTSP_URL` and zone, then point that bridge's `ONVIF_MOTION_UR
 
 ## Run
 
+    cp docker-compose.sample.yml docker-compose.yml   # then adjust RTSP_URL, ZONE, etc.
     docker compose up -d

@@ -1,0 +1,22 @@
+# Local motion detection for a bridge stream (see motion.py for every setting).
+# Reuses the bridge image, which already has Python and ffmpeg, so nothing extra is pulled.
+#
+#   (optional) WEBHOOK_URL: a URL to POST each motion to, if this host can reach it
+#   docker compose up -d
+services:
+  driveway-motion:
+    image: wyze-bridge-onvif:local
+    container_name: wyze-video-motion-driveway
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ["python3", "/opt/motion/motion.py"]
+    environment:
+      RTSP_URL: "rtsp://wyze:wyze@127.0.0.1:8554/driveway-cam"   # bridge MediaMTX path and STREAM_AUTH
+      CAMERA_NAME: "driveway"
+      LISTEN_PORT: "8765"            # Home Assistant connects to http://<this host>:8765/events
+      ZONE: "0.26,0.64,1,1"          # the driveway; skips the trees and the lit tree/bin at the left edge
+      EXCLUDE: "0.76,0.92,1,1"       # the camera's timestamp
+      MIN_FRACTION: "0.015"
+      LIGHT_SETTLE: "8"              # the camera re-adjusts exposure for several seconds after a light change
+    volumes:
+      - ./motion.py:/opt/motion/motion.py:ro
