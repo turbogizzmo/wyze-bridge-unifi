@@ -1,6 +1,7 @@
 **/.DS_Store
 **/docker-compose.yml
 !go2rtc-kvs/docker-compose.yml
+!agora-lake/docker-compose.yml
 **/mfa_token
 **/totp
 **/.vscode
