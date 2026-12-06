@@ -127,18 +127,31 @@ If `WB_PASSWORD` or `WB_API` is not set, the bridge generates a random value on 
 
 ### More than one camera
 
-The ONVIF server presents only the **first** enabled camera, so each camera you adopt needs its own bridge instance with its own ONVIF port. A second instance can't share host networking with the first, because the web UI (5000) and MediaMTX RTSP (8554) ports are fixed. Run it on a Docker bridge network and publish its ports on different host ports. Then set `ONVIF_RTSP_PORT` to the published RTSP port, so that `GetStreamUri` hands Protect a reachable URL:
+The ONVIF server presents only the **first** enabled camera, so each camera you adopt needs its own bridge instance.
+
+**UniFi Protect also needs every instance to have its own MAC and IP address.** If you add a second instance on the same host IP (for example `<bridge-ip>:8001`), Protect doesn't create a new camera. It re-points the existing one. Put each extra instance on a Docker **macvlan** network, with a fixed `mac_address` so that Protect keeps recognising it after the container is recreated:
 
 ```yaml
-    ports: ["5001:5000", "8556:8554", "8001:8001"]
+services:
+  wyze-bridge-backyard:
+    mac_address: "02:57:59:5a:45:52"   # any fixed, locally administered MAC
+    networks:
+      lan_cams:
+        ipv4_address: 172.16.4.52        # a free address on the camera LAN
     environment:
+      - WB_IP=172.16.4.52
       - FILTER_NAMES=Backyard Cam
-      - ONVIF_PORT=8001
-      - ONVIF_RTSP_PORT=8556
-      - ONVIF_DISCOVERY=false        # only one instance can own UDP 3702
+      - ONVIF_PORT=8000
+networks:
+  lan_cams:
+    external: true   # docker network create -d macvlan --subnet=<lan>/24 --gateway=<gw> -o parent=<nic> lan_cams
 ```
 
-Adopt it in Protect as `<bridge-ip>:8001`.
+The host can't reach its own macvlan containers. A [go2rtc-kvs](go2rtc-kvs/README.md) relay for that camera therefore has to share the instance's network namespace, with `network_mode: "service:wyze-bridge-backyard"` and `127.0.0.1` URLs.
+
+If the hypervisor's virtual switch drops traffic for unknown MACs, macvlan won't work. One VMware setup was tested and worked. Check reachability from another machine before adopting.
+
+`ONVIF_RTSP_PORT` (default `8554`) sets the RTSP port that `GetStreamUri` advertises. Use it for ONVIF clients that accept several devices on one IP, with an instance on a Docker bridge network whose 8554 is published on another host port.
 
 ## Camera notes
 
