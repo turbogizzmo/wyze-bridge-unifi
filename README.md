@@ -125,6 +125,34 @@ If `WB_PASSWORD` or `WB_API` is not set, the bridge generates a random value on 
 4. Enter the credentials from `STREAM_AUTH` (e.g. `wyze` / `<your STREAM_AUTH password>`), or `ONVIF_USERNAME` / `ONVIF_PASSWORD` if you set them
 5. The camera will adopt as the Wyze model (e.g. `Wyze Labs HL_BC`)
 
+### More than one camera
+
+The ONVIF server presents only the **first** enabled camera, so each camera you adopt needs its own bridge instance.
+
+**UniFi Protect also needs every instance to have its own MAC and IP address.** If you add a second instance on the same host IP (for example `<bridge-ip>:8001`), Protect doesn't create a new camera. It re-points the existing one. Put each extra instance on a Docker **macvlan** network, with a fixed `mac_address` so that Protect keeps recognising it after the container is recreated:
+
+```yaml
+services:
+  wyze-bridge-backyard:
+    mac_address: "02:57:59:5a:45:52"   # any fixed, locally administered MAC
+    networks:
+      lan_cams:
+        ipv4_address: 172.16.4.52        # a free address on the camera LAN
+    environment:
+      - WB_IP=172.16.4.52
+      - FILTER_NAMES=Backyard Cam
+      - ONVIF_PORT=8000
+networks:
+  lan_cams:
+    external: true   # docker network create -d macvlan --subnet=<lan>/24 --gateway=<gw> -o parent=<nic> lan_cams
+```
+
+The host can't reach its own macvlan containers. A [go2rtc-kvs](go2rtc-kvs/README.md) relay for that camera therefore has to share the instance's network namespace, with `network_mode: "service:wyze-bridge-backyard"` and `127.0.0.1` URLs.
+
+If the hypervisor's virtual switch drops traffic for unknown MACs, macvlan won't work. One VMware setup was tested and worked. Check reachability from another machine before adopting.
+
+`ONVIF_RTSP_PORT` (default `8554`) sets the RTSP port that `GetStreamUri` advertises. Use it for ONVIF clients that accept several devices on one IP, with an instance on a Docker bridge network whose 8554 is published on another host port.
+
 ## Camera notes
 
 **Wyze Bulb Cam (HL_BC):** Only supports SD resolution (~30kbps). Use `QUALITY=sd30`. Using HD quality causes stream timeouts which UniFi Protect incorrectly reports as "Invalid credentials".

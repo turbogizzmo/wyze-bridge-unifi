@@ -30,7 +30,7 @@ from spyne.model.complex import ComplexModel
 from spyne.protocol.soap import Soap11
 from spyne.server.wsgi import WsgiApplication
 
-from wyzebridge.config import BRIDGE_IP, RTSP_URL
+from wyzebridge.config import BRIDGE_IP, ONVIF_RTSP_PORT, RTSP_URL
 from wyzebridge.logging import logger
 from wyzebridge.onvif_ptz import PTZService
 from wyzecam.api_models import WyzeCamera
@@ -897,7 +897,7 @@ class OnvifHTTPHandler(BaseHTTPRequestHandler):
             rtsp_cred = next(iter(self.onvif_server.rtsp_credentials()), None)
         if rtsp_cred and rtsp_cred[0] != '*':
             auth_prefix = f"{quote(rtsp_cred[0], safe='')}:{quote(rtsp_cred[1], safe='')}@"
-        rtsp_url = xml_escape(f"rtsp://{auth_prefix}{bridge_ip}:8554/{camera.stream_uri}")
+        rtsp_url = xml_escape(f"rtsp://{auth_prefix}{bridge_ip}:{ONVIF_RTSP_PORT}/{camera.stream_uri}")
         
         response = f'''<?xml version="1.0" encoding="UTF-8"?>
 <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">
