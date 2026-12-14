@@ -4,6 +4,7 @@ Exposes Wyze cameras as ONVIF-compliant devices.
 """
 
 import base64
+import os
 import hashlib
 import hmac
 import ipaddress
@@ -31,6 +32,7 @@ from spyne.protocol.soap import Soap11
 from spyne.server.wsgi import WsgiApplication
 
 from wyzebridge.config import BRIDGE_IP, ONVIF_RTSP_PORT, RTSP_URL
+from wyzebridge import onvif_events
 from wyzebridge.logging import logger
 from wyzebridge.onvif_ptz import PTZService
 from wyzecam.api_models import WyzeCamera
@@ -553,6 +555,7 @@ class OnvifHTTPHandler(BaseHTTPRequestHandler):
         try:
             self.auth_cred = None
             action = self._get_action(post_data)
+            logger.info(f"[ONVIF] {action} from {self.client_address[0]} ({self.path})")
             if action not in UNAUTHENTICATED_ACTIONS:
                 self.auth_cred = self._authenticate(post_data)
                 if not self.auth_cred:
@@ -733,6 +736,7 @@ class OnvifHTTPHandler(BaseHTTPRequestHandler):
             if body is not None:
                 for child in body:
                     action = child.tag.split('}')[-1] if '}' in child.tag else child.tag
+                    self._soap_root = root
                     return self._process_action(action, child)
                     
         except Exception as e:
@@ -742,6 +746,13 @@ class OnvifHTTPHandler(BaseHTTPRequestHandler):
         
     def _process_action(self, action: str, element) -> bytes:
         """Process ONVIF actions."""
+        hub = getattr(self.onvif_server, 'events', None)
+        if hub is not None and hub.enabled:
+            bridge_ip = BRIDGE_IP or "127.0.0.1"
+            response = onvif_events.handle(hub, action, element, getattr(self, '_soap_root', element),
+                                           urlparse(self.path).path, f"http://{bridge_ip}:{self.onvif_server.port}")
+            if response is not None:
+                return response
         if action == 'GetDeviceInformation':
             return self._get_device_information()
         elif action == 'GetCapabilities':
@@ -781,6 +792,9 @@ class OnvifHTTPHandler(BaseHTTPRequestHandler):
     def _get_capabilities(self) -> bytes:
         """Get device capabilities."""
         bridge_ip = BRIDGE_IP or "127.0.0.1"
+        hub = getattr(self.onvif_server, 'events', None)
+        events = (onvif_events.events_capabilities(f"http://{bridge_ip}:{self.onvif_server.port}")
+                  if hub is not None and hub.enabled else "")
         
         response = f'''<?xml version="1.0" encoding="UTF-8"?>
 <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">
@@ -793,6 +807,7 @@ class OnvifHTTPHandler(BaseHTTPRequestHandler):
                 <tt:Media>
                     <tt:XAddr>http://{bridge_ip}:{self.onvif_server.port}/onvif/media_service</tt:XAddr>
                 </tt:Media>
+                {events}
             </tds:Capabilities>
         </tds:GetCapabilitiesResponse>
     </s:Body>
@@ -1180,6 +1195,7 @@ class OnvifServer:
         self._secret = secrets.token_bytes(32)
         self._nonces: Dict[str, float] = {}
         self._nonce_lock = threading.Lock()
+        self.events: Optional[onvif_events.EventHub] = None
         
     def credentials(self) -> List[Tuple[str, str, bool]]:
         """Accepted ONVIF logins as (username, password, is_rtsp_login).
@@ -1263,6 +1279,9 @@ class OnvifServer:
             logger.info("[ONVIF]   2. Stream objects don't have 'camera' attribute")
             logger.info("[ONVIF]   3. Camera authentication issues")
         
+        self.events = onvif_events.EventHub(self.cameras, os.environ.get("ONVIF_MOTION_URL", ""))
+        if not self.events.enabled:
+            logger.info("[ONVIF] No ONVIF_MOTION_URL set: Events service disabled")
         logger.info(f"[ONVIF] ====== END ONVIF SETUP ======")
         
     def start(self):
@@ -1281,6 +1300,9 @@ class OnvifServer:
         # Give HTTP server time to start
         import time
         time.sleep(0.5)
+        
+        if self.events is not None:
+            self.events.start()
         
         # Start WS-Discovery server
         logger.info("[ONVIF] Starting WS-Discovery server...")
