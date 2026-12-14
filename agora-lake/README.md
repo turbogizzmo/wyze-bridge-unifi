@@ -31,6 +31,16 @@ docker compose up -d
 
 Set `CAM_MAC`, `CAM_MODEL` and `CAM_URI` in `docker-compose.yml`. `CAM_URI` must match the bridge's RTSP path. The bridge must have the camera in `FILTER_NAMES`, so that the path exists and ONVIF advertises it.
 
+## Return to home (pan/tilt cameras)
+
+The Wyze app moves the camera with `camera-position` commands on the channel's data stream, and the relay sees them. With `--home-position H,V --home-after N` in `LAKE_ARGS`, the relay waits N seconds after a viewer's last move and then sends `camera-position::set-position` with that position itself.
+
+- `H,V` are the `horizontal` and `vertical` of the home waypoint. To find them, tap the waypoint in the Wyze app and read the relay log: `position command from <uid>: camera-position::set-position {'horizontal': 138, 'vertical': 236}`.
+- A tap on that same waypoint cancels the pending return.
+- The due time is kept in `data/home_due_<mac>`, so a session restart doesn't lose it.
+- `kill -USR1 <lake_stream.py pid>` sends the camera home now.
+- Moves the camera makes on its own (motion tracking) don't appear on the data stream and don't start the timer.
+
 ## Robustness
 
 - **Watchdog.** If video stops for 3 s, the relay re-sends `check-user`. After 10 s with no video, the session ends. `run.sh` then starts a new session about 2 s later.
