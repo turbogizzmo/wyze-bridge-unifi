@@ -251,6 +251,9 @@ class ConnObserver(IRTCConnectionObserver):
 
 
 class UserObserver(IRTCLocalUserObserver):
+    def __init__(self, on_messages=None):
+        self.on_messages = on_messages
+
     def on_user_video_track_subscribed(self, lu, user_id, info, track):
         log.info("video track subscribed: uid %s", user_id)
 
@@ -274,8 +277,10 @@ class UserObserver(IRTCLocalUserObserver):
             names = [f'{m.get("cmd") or m.get("c")}:{m.get("action") or ""}:{m.get("props") or ""}:{m.get("result", "")}'
                      for m in msgs if isinstance(m, dict)]
         except Exception:
-            names = ["<unparsed>"]
+            msgs, names = [], ["<unparsed>"]
         log.info("stream message from %s: %s", user_id, names)
+        if self.on_messages and msgs:
+            self.on_messages(user_id, [m for m in msgs if isinstance(m, dict)])
 
     def on_user_state_changed(self, lu, user_id, state):
         log.info("user %s state=%s", user_id, state)
@@ -353,8 +358,72 @@ async def run(args):
 
     out = open(args.out, "wb") if args.out != "-" else sys.stdout.buffer
     sink = FrameSink(out)
+
+    # Return to home: the Wyze app moves a pan/tilt camera with camera-position
+    # run_actions on this channel's data stream, and every viewer sees them. When
+    # somebody moves the camera, wait --home-after seconds after their last move
+    # and send the home waypoint's position ourselves. The due time is kept in a
+    # file next to the auth pickle, so a restarted session still sends it.
+    home_pos = None
+    if args.home_position:
+        horizontal, vertical = (int(x) for x in args.home_position.split(","))
+        home_pos = {"horizontal": horizontal, "vertical": vertical}
+    home_on = bool(home_pos) and args.home_after > 0
+    due_file = os.path.join(os.path.dirname(os.path.abspath(args.auth)), f"home_due_{args.mac}")
+    home = {"due": 0.0}  # wall-clock time to send the camera home; 0 = nothing pending
+    if home_on:
+        try:
+            with open(due_file) as f:
+                home["due"] = float(f.read().strip())
+            log.info("return home: pending from an earlier session, due in %.0fs", home["due"] - time.time())
+        except (OSError, ValueError):
+            pass
+
+    def set_home_due(due: float):
+        if due and not home["due"]:
+            log.info("return home: camera was moved; going home %.0fs after the last move", args.home_after)
+        elif home["due"] and not due:
+            log.info("return home: nothing pending any more")
+        home["due"] = due
+        try:
+            if due:
+                with open(due_file, "w") as f:
+                    f.write(str(due))
+            elif os.path.exists(due_file):
+                os.remove(due_file)
+        except OSError as e:
+            log.warning("return home: can't update %s: %s", due_file, e)
+
+    def send_home():
+        body = [{"action": "camera-position::set-position", "cmd": "run_action", "params": home_pos,
+                 "tid": random.randint(1, 65535), "ts": int(time.time() * 1000)}]
+        ret = conn.send_stream_message(json.dumps(body, separators=(",", ":")))
+        log.info("return home: sent set-position %s -> %s", home_pos, ret)
+
+    def on_messages(user_id, msgs):
+        # Called on an SDK thread. Only position commands are logged in full:
+        # other messages can carry the account's user id.
+        for m in msgs:
+            action = str(m.get("action") or "")
+            if not action.startswith("camera-position::"):
+                continue
+            if m.get("cmd") != "run_action":
+                log.info("position reply from %s: %s result=%s", user_id, action, m.get("result"))
+                continue
+            log.info("position command from %s: %s %s", user_id, action, m.get("params"))
+            if home_on:
+                at_home = action.endswith("::set-position") and m.get("params") == home_pos
+                loop.call_soon_threadsafe(set_home_due, 0.0 if at_home else time.time() + args.home_after)
+
+    async def home_timer():
+        while not stop.is_set():
+            await asyncio.sleep(1)
+            if home["due"] and time.time() >= home["due"] and sink.frames:
+                send_home()
+                set_home_due(0.0)
+
     user = conn.get_local_user()
-    conn.register_local_user_observer(UserObserver())
+    conn.register_local_user_observer(UserObserver(on_messages))
     conn.register_video_encoded_frame_observer(sink)
     user.subscribe_video(str(s["device_uid"]), VideoSubscriptionOptions(
         type=VideoStreamType.VIDEO_STREAM_HIGH, encodedFrameOnly=1))
@@ -363,6 +432,9 @@ async def run(args):
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    if home_pos:
+        # kill -USR1 <pid>: send the camera home now.
+        loop.add_signal_handler(signal.SIGUSR1, send_home)
 
     check_uid = auth.user_id
     if args.user_field:
@@ -389,11 +461,21 @@ async def run(args):
                 log.info("check_user #%d -> %s", sent, ret)
             await asyncio.sleep(0.5)
         log.info("check_user loop done after %d sends", sent)
-        if args.quality and not stop.is_set():
+        # When the camera is already publishing for another viewer, video arrives at
+        # once and the single check_user above can go out before the camera sees us
+        # join; it then ignores our commands. So check in again before asking for a
+        # resolution, and ask twice.
+        for _ in range(2):
+            if not args.quality or stop.is_set():
+                break
+            send_check_user()
+            await asyncio.sleep(1)
             # Same message the web player sends from its resolution picker.
-            msg = json.dumps([{"cmd": "set_property", "props": {"camera::resolution": args.quality}}],
+            msg = json.dumps([{"cmd": "set_property", "props": {"camera::resolution": args.quality},
+                               "tid": random.randint(1, 65535), "ts": int(time.time() * 1000)}],
                              separators=(",", ":"))
             log.info("set_property camera::resolution=%s -> %s", args.quality, conn.send_stream_message(msg))
+            await asyncio.sleep(5)
 
     async def watchdog():
         started = time.monotonic()
@@ -413,8 +495,9 @@ async def run(args):
 
     checker = asyncio.create_task(check_user())
     dog = asyncio.create_task(watchdog())
+    homer = asyncio.create_task(home_timer())
     await stop.wait()
-    await asyncio.gather(checker, dog, return_exceptions=True)
+    await asyncio.gather(checker, dog, homer, return_exceptions=True)
     log.info("stopping after %d frames%s", sink.frames, f" ({reason['why']})" if reason["why"] else "")
     conn.disconnect()
     conn.release()
@@ -440,6 +523,10 @@ def main():
     p.add_argument("--stall-timeout", type=float, default=10, help="give up if video stops for N seconds")
     p.add_argument("--resolution", type=int, default=2, help="create-connection resolution (web player: 2 = default, 4 = 2K/HD)")
     p.add_argument("--quality", default="", help="ask the camera for a resolution after video starts: 2k, HD, SD or 360p")
+    p.add_argument("--home-position", default="",
+                   help="pan/tilt home as HORIZONTAL,VERTICAL (the params of the app's camera-position::set-position)")
+    p.add_argument("--home-after", type=float, default=0,
+                   help="send the camera to --home-position N seconds after a viewer last moved it (0 = never)")
     args = p.parse_args()
     os.makedirs(args.log_dir, exist_ok=True)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")

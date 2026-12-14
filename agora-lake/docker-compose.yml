@@ -17,6 +17,8 @@ services:
       CAM_MODEL: "HL_BCP"
       CAM_URI: "driveway-cam"        # must match the bridge's rtsp path / name_uri
       LAKE_ARGS: "--resolution 4 --quality 2k"   # ask for 2560x1440 (the camera defaults to 360p)
+      # Pan/tilt cameras: add "--home-position H,V --home-after 600" to LAKE_ARGS to send the
+      # camera back to its home waypoint 10 min after someone last moved it (see README).
       BITRATE: "3000k"               # H.264 bitrate sent to Protect
     volumes:
       - ./data:/data                 # auth.pickle (refreshed in place) + Agora SDK logs
